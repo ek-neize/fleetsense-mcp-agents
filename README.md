@@ -15,15 +15,6 @@ FleetSense answers: *why are devices in a company fleet failing, and what should
 - [ ] Step 6 — Evaluation: 60 scenarios, single- vs multi-agent, red-team cases
 - [ ] Step 7 — CI eval gate, Docker, demo video
 
-## Roadmap
-- [x] Step 1 — Synthetic fleet telemetry with planted faults + profiling
-- [ ] Step 2 — Anomaly detection, alert threshold set by IT review capacity
-- [ ] Step 3 — Battery-life forecast + root-cause classifier with reason codes
-- [ ] Step 4 — MCP server exposing the models as tools
-- [ ] Step 5 — Multi-agent layer (LangGraph supervisor + 3 agents over MCP)
-- [ ] Step 6 — Evaluation: 60 scenarios, single- vs multi-agent, red-team cases
-- [ ] Step 7 — CI eval gate, Docker, demo video
-
 ## Quick start
 
 ```bash
@@ -55,9 +46,6 @@ Isolation Forest has the best PR-AUC (0.75) yet the worst precision at 50 alerts
 misses almost every silent device: a reminder to pick the metric that matches the decision.
 
 ## The data
-Synthetic by design: no public dataset has device telemetry with labelled root causes,
-and real MDM data contains customer and location data. Planting known faults gives
-every later score a ground truth to be measured against.
 
 2,000 Android devices across 6 sites (2 warehouses, 2 stores, 2 hospitals), hourly for
 30 days (Oct 1–30, 2026). Every parameter in `src/fleetsense/config.py` is marked as
