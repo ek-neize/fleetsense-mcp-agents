@@ -1,0 +1,18 @@
+{
+  "seed": 42,
+  "window": [
+    "2026-10-01 00:00",
+    "2026-10-31 00:00:00"
+  ],
+  "devices": 2000,
+  "telemetry_rows": 1428376,
+  "fault_rows_by_type": {
+    "rogue_app": 323,
+    "wifi_dead_zone": 111,
+    "battery_degradation": 50,
+    "storage_runaway": 30,
+    "device_offline": 20
+  },
+  "faulty_device_days": 5015,
+  "telemetry_sha256": "779b32559526b5de8988c70878f22d3cc84f99e8687b033c131db43663bea1d5"
+}
