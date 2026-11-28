@@ -5,6 +5,8 @@ src/fleetsense/config.py
 src/fleetsense/detect.py
 src/fleetsense/evaluate.py
 src/fleetsense/features.py
+src/fleetsense/forecast.py
+src/fleetsense/rootcause.py
 src/fleetsense/simulate.py
 src/fleetsense.egg-info/PKG-INFO
 src/fleetsense.egg-info/SOURCES.txt
@@ -13,3 +15,4 @@ src/fleetsense.egg-info/requires.txt
 src/fleetsense.egg-info/top_level.txt
 tests/test_detect.py
 tests/test_simulate.py
+tests/test_step3.py

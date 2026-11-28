@@ -10,6 +10,8 @@ dependencies = [
     "pyarrow>=15",
     "tabulate>=0.9",   # pandas.to_markdown needs it (profile report)
     "scikit-learn>=1.4",
+    "scipy>=1.11",
+    "xgboost>=2.0",
 ]
 
 [project.optional-dependencies]

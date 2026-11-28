@@ -1,0 +1,7 @@
+truth,alerts,baseline_correct,classifier_correct
+battery_degradation,49.0,0.918,1.0
+device_offline,59.0,1.0,0.983
+none,30.0,0.0,1.0
+rogue_app,153.0,0.02,0.993
+storage_runaway,58.0,0.966,1.0
+wifi_dead_zone,154.0,1.0,1.0

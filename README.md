@@ -4,12 +4,12 @@
 
 FleetSense answers: *why are devices in a company fleet failing, and what should IT do about it?*
 
-> Status: Step 2 of 7 — anomaly detection with a capacity-based alert threshold.
+> Status: Step 3 of 7 — root-cause classifier with SHAP reason codes + battery replacement forecast.
 
 ## Roadmap
 - [x] Step 1 — Synthetic fleet telemetry with planted faults + profiling
 - [x] Step 2 — Anomaly detection, alert threshold set by IT review capacity
-- [ ] Step 3 — Battery-life forecast + root-cause classifier with reason codes
+- [x] Step 3 — Battery-life forecast + root-cause classifier with reason codes
 - [ ] Step 4 — MCP server exposing the models as tools
 - [ ] Step 5 — Multi-agent layer (LangGraph supervisor + 3 agents over MCP)
 - [ ] Step 6 — Evaluation: 60 scenarios, single- vs multi-agent, red-team cases
@@ -25,6 +25,7 @@ python scripts/profile_data.py                             # reports/profile.md
 python scripts/run_step2.py --data data --tag dev          # reports/step2_dev.md
 python -m fleetsense.simulate --out data_seed7 --seed 7    # held-out fleet
 python scripts/run_step2.py --data data_seed7 --tag test   # reports/step2_test.md
+python scripts/run_step3.py --train data --test data_seed7 # reports/step3.md (~2 min)
 pytest -q
 ```
 
@@ -44,6 +45,42 @@ are from a fresh fleet (seed 7) that was never looked at while designing.
 Both fleet incidents (bad app update, failed Wi-Fi access point) are flagged on the day they start.
 Isolation Forest has the best PR-AUC (0.75) yet the worst precision at 50 alerts/day, and it
 misses almost every silent device: a reminder to pick the metric that matches the decision.
+
+## Step 3 results (trained on seed 42, tested on seed 7)
+
+**Root cause.** An XGBoost classifier names the likely fault behind each alert, with the top
+SHAP contributions as reason codes (e.g. `zone_low_rssi_share=0.99, rssi_median=-76` → Wi-Fi dead zone).
+Features describe mechanisms, never identities: no app-version string, site, zone or group.
+
+| Model | Cause correct on the 503 alerts IT sees | Macro F1, all device-days |
+|---|---|---|
+| Baseline: Step 2 reason code → cause | 63% | — |
+| Levels only | 98.8% | 0.943 |
+| + per-device z-scores | 99.4% | 0.955 |
+| **+ fleet context (zone, app-version cohort)** | **99.6%** | **0.976** |
+
+The baseline calls 148 of 153 bad-app-update alerts "battery degradation" (both drain the battery);
+the classifier gets 152 of 153 right. It also recognises all 30 false alarms as "none".
+
+**Battery forecast.** Per-device Theil-Sen trend on 14 days of health → days until below 80%
+(Zebra's default decommission threshold). Backtest: forecast at Oct 16, check Oct 17–30.
+
+| Method | Precision | Recall | Error in crossing day |
+|---|---|---|---|
+| **Per-device trend** | **97%** | **80%** | 2.5 days |
+| Baseline: fleet median rate | 96% | 59% | 2.0 days |
+
+Half of the 8 misses are batteries whose fault began *after* the forecast date: no trend can see those.
+
+## Limitations (read before trusting the numbers)
+
+- **Synthetic faults are cleaner than real ones.** 99.6% cause accuracy reflects well-separated
+  simulated signatures; real tickets have noisy, overlapping causes.
+- **Possible shortcut:** `version_age_days` is a top feature. In this simulation the only new
+  release before the hotfix is the bad one, so "new version = bad" is learnable here but false in
+  real fleets. v2 should simulate healthy releases too.
+- **Battery degradation is simulated loudly** (15× faster ageing), so it is caught in about a day.
+- **The "left off the dock" trap is weak**, because morning charging usually hides it.
 
 ## The data
 

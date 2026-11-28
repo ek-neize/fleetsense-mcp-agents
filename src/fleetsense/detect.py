@@ -49,6 +49,16 @@ def noise_floors(f: pd.DataFrame) -> dict:
             for c, (_, res) in FEATURES.items()}
 
 
+def robust_z_matrix(f: pd.DataFrame) -> pd.DataFrame:
+    """One column z_<feature> per feature, one row per device-day (Step 3 uses all of them)."""
+    zs = _robust_z_arrays(f)
+    devices, dates = np.sort(f.device_id.unique()), np.sort(f.date.unique())
+    out = pd.DataFrame({"device_id": np.repeat(devices, len(dates)), "date": np.tile(dates, len(devices))})
+    for c in FEATURES:
+        out[f"z_{c}"] = zs[c].ravel()
+    return out
+
+
 def robust_z_scores(f: pd.DataFrame) -> pd.DataFrame:
     """Signed robust z-score of each feature vs the device's previous WINDOW days.
 
@@ -56,9 +66,24 @@ def robust_z_scores(f: pd.DataFrame) -> pd.DataFrame:
     Median and MAD instead of mean and std, so one bad day in the history can't hide the next.
     Returns score (max over features) and reason (the feature that drove it).
     """
-    floors = noise_floors(f)
+    zs = _robust_z_arrays(f)
     devices = np.sort(f.device_id.unique())
     dates = np.sort(f.date.unique())
+    stack = np.stack([zs[c] for c in FEATURES])                 # [feature, device, day]
+    filled = np.nan_to_num(stack, nan=-1.0)
+    score = np.where(np.isnan(stack).all(axis=0), np.nan, filled.max(axis=0))
+    reason = np.array(list(FEATURES))[filled.argmax(axis=0)]
+    return pd.DataFrame({
+        "device_id": np.repeat(devices, len(dates)),
+        "date": np.tile(dates, len(devices)),
+        "score": score.ravel(),
+        "reason": reason.ravel(),
+    })
+
+
+def _robust_z_arrays(f: pd.DataFrame) -> dict:
+    """{feature: [device, day] array of signed, clipped robust z-scores}."""
+    floors = noise_floors(f)
     zs = {}
     for c, (sign, _) in FEATURES.items():
         x = _matrix(f, c)
@@ -75,18 +100,7 @@ def robust_z_scores(f: pd.DataFrame) -> pd.DataFrame:
         scale = np.maximum(1.4826 * mad, floors[c])
         z = sign * (x - med) / scale
         zs[c] = np.where(enough, np.clip(z, 0, None), np.nan)
-
-    stack = np.stack([zs[c] for c in FEATURES])                 # [feature, device, day]
-    filled = np.nan_to_num(stack, nan=-1.0)
-    score = np.where(np.isnan(stack).all(axis=0), np.nan, filled.max(axis=0))
-    reason = np.array(list(FEATURES))[filled.argmax(axis=0)]
-    out = pd.DataFrame({
-        "device_id": np.repeat(devices, len(dates)),
-        "date": np.tile(dates, len(devices)),
-        "score": score.ravel(),
-        "reason": reason.ravel(),
-    })
-    return out
+    return zs
 
 
 def rule_scores(f: pd.DataFrame) -> pd.DataFrame:
