@@ -5,3 +5,4 @@ __pycache__/
 # Generated data is rebuilt from the seed; never commit it.
 data/*.parquet
 data_seed*/
+data_shifted/
