@@ -12,7 +12,11 @@ dependencies = [
     "scikit-learn>=1.4",
     "scipy>=1.11",
     "xgboost>=2.0",
+    "mcp>=2.0",          # MCP Python SDK v2 (MCPServer, Client)
 ]
+
+[project.scripts]
+fleetsense-server = "fleetsense.server:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

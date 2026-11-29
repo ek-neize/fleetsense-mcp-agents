@@ -1,0 +1,52 @@
+{
+  "name": "fleetsense-rootcause",
+  "trained_at": "2026-11-29T02:41:05+00:00",
+  "model": "XGBoost multi-class (300 trees, depth 4), class-weighted",
+  "classes": [
+    "none",
+    "battery_degradation",
+    "storage_runaway",
+    "device_offline",
+    "rogue_app",
+    "wifi_dead_zone"
+  ],
+  "features": [
+    "n_reports",
+    "hours_since_report",
+    "drain_per_active_hr",
+    "temp_active",
+    "crashes_per_active_hr",
+    "rssi_median",
+    "health_drop_1d",
+    "storage_growth_1d",
+    "min_battery",
+    "battery_health",
+    "storage_used",
+    "z_n_reports",
+    "z_hours_since_report",
+    "z_drain_per_active_hr",
+    "z_temp_active",
+    "z_crashes",
+    "z_rssi_median",
+    "z_health_drop_1d",
+    "z_storage_growth_1d",
+    "z_min_battery",
+    "zone_low_rssi_share",
+    "zone_report_share",
+    "version_age_days",
+    "version_crash_ratio",
+    "version_temp_delta",
+    "version_drain_ratio"
+  ],
+  "train_data": "data (synthetic fleet, seed 42), device-days Oct 8-30",
+  "test_data": "data_seed7 (held-out synthetic fleet, seed 7)",
+  "test_macro_f1": 0.976,
+  "test_accuracy_any_true_cause": 0.9949,
+  "intended_use": "Suggest the likely cause of an anomaly alert, with reason codes, for an IT person to verify.",
+  "not_for": "Automatic remediation (lock, wipe, rollback) without human review.",
+  "known_limits": [
+    "Trained on synthetic data with clean fault signatures; expect lower accuracy on real tickets.",
+    "version_age_days may act as a shortcut: in training, the only new release was a bad one.",
+    "A bad update in a group it was not trained on is recognised less often (88.7% vs 99.2% recall)."
+  ]
+}

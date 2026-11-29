@@ -11,6 +11,7 @@ Requires-Dist: tabulate>=0.9
 Requires-Dist: scikit-learn>=1.4
 Requires-Dist: scipy>=1.11
 Requires-Dist: xgboost>=2.0
+Requires-Dist: mcp>=2.0
 Provides-Extra: dev
 Requires-Dist: pytest>=8; extra == "dev"
 
@@ -20,13 +21,13 @@ Requires-Dist: pytest>=8; extra == "dev"
 
 FleetSense answers: *why are devices in a company fleet failing, and what should IT do about it?*
 
-> Status: Step 3 of 7 — root-cause classifier with SHAP reason codes + battery replacement forecast.
+> Status: Step 4 of 7 — MCP server: 9 tools, 2 resources, 2 prompts over the models.
 
 ## Roadmap
 - [x] Step 1 — Synthetic fleet telemetry with planted faults + profiling
 - [x] Step 2 — Anomaly detection, alert threshold set by IT review capacity
 - [x] Step 3 — Battery-life forecast + root-cause classifier with reason codes
-- [ ] Step 4 — MCP server exposing the models as tools
+- [x] Step 4 — MCP server exposing the models as tools
 - [ ] Step 5 — Multi-agent layer (LangGraph supervisor + 3 agents over MCP)
 - [ ] Step 6 — Evaluation: 60 scenarios, single- vs multi-agent, red-team cases
 - [ ] Step 7 — CI eval gate, Docker, demo video
@@ -42,8 +43,38 @@ python scripts/run_step2.py --data data --tag dev          # reports/step2_dev.m
 python -m fleetsense.simulate --out data_seed7 --seed 7    # held-out fleet
 python scripts/run_step2.py --data data_seed7 --tag test   # reports/step2_test.md
 python scripts/run_step3.py --train data --test data_seed7 # reports/step3.md (~2 min)
+python scripts/train_rootcause.py                          # models/rootcause.json + model_card.json
 pytest -q
 ```
+
+## MCP server
+
+```bash
+python -m fleetsense.server --data data_seed7 --as-of 2026-10-14     # stdio
+npx @modelcontextprotocol/inspector .venv/bin/python -m fleetsense.server   # try it in a browser
+claude mcp add --transport stdio fleetsense -- "$PWD/.venv/bin/python" -m fleetsense.server \
+    --data "$PWD/data_seed7" --model "$PWD/models/rootcause.json" --kb "$PWD/kb"
+```
+
+The server acts as if "today" is `--as-of`: telemetry after that date is never loaded.
+
+| Tool | What it does | Writes? |
+|---|---|---|
+| `fleet_overview` | Device counts, alerts today by likely cause, open incidents, batteries due | No |
+| `list_incidents` | Groups alerts: one incident per Wi-Fi zone or app version; device-level faults per site | No |
+| `list_alerts` | Today's alerts with likely cause, confidence, SHAP evidence (paginated, max 50) | No |
+| `diagnose_device` | One device: cause + evidence, recent alerts, battery forecast, last 7 days | No |
+| `battery_forecast` | Batteries crossing 80% health within N days (paginated) | No |
+| `search_kb` | TF-IDF search over 5 troubleshooting articles in `kb/` | No |
+| `preview_ticket` | Step 1 of 2: returns a preview + single-use `confirm_token`, creates nothing | No |
+| `create_ticket` | Step 2 of 2: creates the previewed ticket; appended to an audit log | **Yes** |
+| `list_tickets` | Tickets created so far | No |
+
+Resources: `fleetsense://model-card`, `fleetsense://kb/{article_id}`. Prompts: `morning_triage`, `investigate_site`.
+
+Safety: read tools are annotated read-only; the one write needs a preview token the user has seen;
+inputs are validated (device-id format, known sites, no future dates); the server never opens the
+answer-key files (a test checks this). Tool outputs that echo device or KB text are data, not instructions.
 
 ## Step 2 results (held-out fleet, seed 7)
 
