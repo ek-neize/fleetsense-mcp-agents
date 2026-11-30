@@ -28,6 +28,8 @@ from fleetsense.mcp_tools import Trace
 
 MAX_SUPERVISOR_STEPS = 5       # hard budget: at most 5 specialist hand-offs per question
 MAX_TOOL_ROUNDS = 6            # per specialist run
+DEFAULT_TOKEN_BUDGET = 60_000  # per question. Seed-23 eval: single averaged ~11k, multi ~28k,
+                               # but one multi run used 115k. The cap stops outliers, not normal runs.
 SINGLE_TOOL_ROUNDS = 12        # the single agent does every job, so it gets a bigger budget
 
 SHARED_RULES = (
@@ -100,13 +102,14 @@ def build_tool_loop(llm, tools, system_prompt: str, trace: Trace, max_rounds: in
         if not (isinstance(last, AIMessage) and last.tool_calls):
             return END                                       # the model gave its report
         rounds = sum(isinstance(m, AIMessage) and bool(m.tool_calls) for m in state["messages"])
-        return "tools" if rounds <= max_rounds else "wrapup"
+        return "tools" if rounds <= max_rounds and not trace.over_budget() else "wrapup"
 
     async def wrapup(state: LoopState):
         """Budget reached: drop the unexecuted tool request and ask for a report of findings."""
         history = state["messages"][:-1]
         msg = await llm.ainvoke([system] + history + [HumanMessage(
-            "Tool budget reached. Report what you found so far, and what is still unknown.")])
+            "Budget reached (tool rounds or tokens). Report what you found so far, and what is "
+            "still unknown.")])
         trace.add_usage(msg)
         return {"messages": [msg]}
 
@@ -175,8 +178,8 @@ def build_team(llm, tools, trace: Trace):
                or "(no reports yet)"
 
     async def supervisor(state: TeamState):
-        if state["steps"] >= MAX_SUPERVISOR_STEPS:
-            trace.route.append("finish (budget)")
+        if state["steps"] >= MAX_SUPERVISOR_STEPS or trace.over_budget():
+            trace.route.append("finish (budget)" if not trace.budget_hit else "finish (token budget)")
             return {"next": "finish", "task": ""}
         prompt = [SystemMessage(SUPERVISOR_PROMPT),
                   HumanMessage(f"Question: {state['question']}\n\nReports:\n{reports_text(state)}")]

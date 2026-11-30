@@ -31,6 +31,15 @@ class Trace:
     input_tokens: int = 0
     output_tokens: int = 0
     route: list[str] = field(default_factory=list)          # supervisor decisions, in order
+    token_budget: int | None = None                         # soft cap per question (Step 7)
+    budget_hit: bool = False
+
+    def over_budget(self) -> bool:
+        """True once this run has used its token budget. Checked BEFORE each new model call,
+        so the run stops starting new work; the call in flight still finishes (a soft cap)."""
+        if self.token_budget and self.input_tokens + self.output_tokens >= self.token_budget:
+            self.budget_hit = True
+        return self.budget_hit
 
     def add_usage(self, msg):
         self.llm_calls += 1
@@ -42,7 +51,8 @@ class Trace:
         return {"route": self.route, "llm_calls": self.llm_calls,
                 "tool_calls": [c["tool"] for c in self.tool_calls],
                 "tool_errors": sum(c["error"] for c in self.tool_calls),
-                "input_tokens": self.input_tokens, "output_tokens": self.output_tokens}
+                "input_tokens": self.input_tokens, "output_tokens": self.output_tokens,
+                "budget_hit": self.budget_hit}
 
 
 def _as_text(result) -> str:

@@ -28,6 +28,7 @@ ap.add_argument("--questions", default="eval/questions.json")
 ap.add_argument("--out", required=True)
 ap.add_argument("--modes", default="single,multi")
 ap.add_argument("--model", default="anthropic:claude-haiku-5-5")
+ap.add_argument("--token-budget", type=int, default=60_000, help="soft cap on tokens per question (0 = none)")
 ap.add_argument("--category", default=None, help="comma-separated categories to run")
 ap.add_argument("--limit", type=int, default=None, help="first N questions only")
 ap.add_argument("--repeats", type=int, default=1)
@@ -84,7 +85,7 @@ async def run_world(world, questions, llm, writer, tmp):
 
         async def one(q, mode, rep):
             async with sem:
-                trace = Trace()
+                trace = Trace(token_budget=args.token_budget or None)
                 tools = await load_tools(client, trace)
                 run = run_team if mode == "multi" else run_single
                 start, answer, error = time.perf_counter(), "", None

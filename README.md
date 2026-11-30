@@ -2,174 +2,140 @@
 
 **Multi-agent device diagnostics over MCP, built around its evaluation.**
 
-FleetSense answers: *why are devices in a company fleet failing, and what should IT do about it?*
+FleetSense answers one question for an IT team managing company phones and scanners:
+*why are devices in the fleet failing, and what should we do about it?* Anomaly detection and a
+root-cause classifier sit behind an MCP server; AI agents (a single agent and a LangGraph
+supervisor team) use its tools; a 58-question evaluation with red-team cases decides which design ships.
 
-> Status: Step 6 of 7 — evaluation harness: 58 graded questions, single vs multi-agent, red-team injections.
+[![ci](https://github.com/ek-neize/fleetsense-mcp-agents/actions/workflows/ci.yml/badge.svg)](https://github.com/ek-neize/fleetsense-mcp-agents/actions/workflows/ci.yml)
 
-## Roadmap
-- [x] Step 1 — Synthetic fleet telemetry with planted faults + profiling
-- [x] Step 2 — Anomaly detection, alert threshold set by IT review capacity
-- [x] Step 3 — Battery-life forecast + root-cause classifier with reason codes
-- [x] Step 4 — MCP server exposing the models as tools
-- [x] Step 5 — Multi-agent layer (LangGraph supervisor + 3 agents over MCP)
-- [x] Step 6 — Evaluation: 58 questions, single- vs multi-agent, red-team cases
-- [ ] Step 7 — CI eval gate, Docker, demo video
+## Results
+
+Held-out fleet (seed 23), 58 questions, Claude Haiku 5.5, everything fixed **before** this fleet was generated.
+
+| | Single agent | Multi-agent team (supervisor + 3) |
+|---|---|---|
+| **Passed** | **56/58 (97%)**, 95% CI 88–99% | 51/58 (88%), 95% CI 77–94% |
+| Tokens per question | **≈10.7k** | ≈28.0k (2.6×) |
+| Latency, median / p95 | **5 s / 8 s** | 23 s / 49 s |
+| Paired test | single-only passes 6, multi-only 1, McNemar p = 0.125 | |
+
+**Decision: ship the single agent.** Across three evaluations (seed 7 after a bug fix: 93% vs 88%;
+seed 7 re-graded: 95% vs 79%; held-out seed 23: 97% vs 88%) the team never beat the single agent on
+accuracy, and always cost about 2.5× the tokens and 4–6× the latency. The team's failures share a
+cause: the supervisor routed single-device questions through all three specialists, and fleet-wide
+context leaked into device answers as speculation.
+
+Model layers (held-out fleet, seed 7):
+
+| Component | Result |
+|---|---|
+| Anomaly detection (rules + per-device robust z, 50 alerts/day) | 94% precision, 86% recall (avg over 5 fault types), 0 false alarms on holidays/maintenance |
+| Root-cause classifier (XGBoost + SHAP reason codes) | 99.6% of alert causes correct vs 63% for a reason-code baseline (synthetic data: optimistic) |
+| Battery forecast (per-device Theil-Sen, 14-day horizon) | 97% precision, 80% recall vs 59% for a fleet-average baseline |
+
+## How it works
+
+```mermaid
+flowchart LR
+    T[Hourly telemetry<br/>2,000 devices] --> D[Anomaly detection<br/>rules + robust z]
+    D --> R[Root-cause classifier<br/>XGBoost + SHAP]
+    T --> F[Battery forecast<br/>Theil-Sen]
+    R & F --> S[FleetService<br/>as-of date, validation,<br/>paging, audit log]
+    S --> M[MCP server<br/>9 tools, 2 resources, 2 prompts]
+    M --> A1[Single agent]
+    M --> A2[Supervisor + triage,<br/>diagnostics, knowledge]
+    A1 & A2 --> H{{Human approves<br/>ticket previews}}
+    E[58-question eval<br/>+ red team] -.grades.-> A1 & A2
+```
+
+| Step | What | Key decision |
+|---|---|---|
+| 1 | Synthetic telemetry with planted faults and benign traps | Every number marked *sourced* or *assumption*; profiling caught a simulation bug |
+| 2 | Anomaly detection | Alert threshold set by IT review capacity (50/day), 7-day cooldown, held-out fleet |
+| 3 | Root cause + battery forecast | Features describe mechanisms, never identities (no app-version names); shortcut test on a shifted fleet |
+| 4 | MCP server | Service layer separate from protocol; two-step tickets with single-use token; no future data, no answer key |
+| 5 | Agents | Each agent sees only its tools; `create_ticket` never exposed to agents; budgets; single-agent baseline |
+| 6 | Evaluation | Deterministic graders, invented-ID detection, paired McNemar test, red-team canaries, held-out re-test |
+| 7 | Shipping | CI with an evaluation gate, per-question token budget, Docker |
 
 ## Quick start
 
-Uses [uv](https://docs.astral.sh/uv/) with a committed `uv.lock`, so everyone gets identical package versions.
+Uses [uv](https://docs.astral.sh/uv/) with a committed `uv.lock`.
 
 ```bash
-uv sync --extra dev                                           # environment from uv.lock
-uv run python -m fleetsense.simulate --out data               # dev fleet, seed 42 (~4 s)
-uv run python -m fleetsense.simulate --out data_seed7 --seed 7   # held-out fleet
+uv sync --extra dev
+uv run python -m fleetsense.simulate --out data --seed 42          # training fleet
+uv run python -m fleetsense.simulate --out data_seed7 --seed 7     # held-out fleet
 uv run python scripts/run_step2.py --data data --tag dev
 uv run python scripts/run_step2.py --data data_seed7 --tag test
-uv run python scripts/run_step3.py --train data --test data_seed7
-uv run python scripts/train_rootcause.py                      # models/rootcause.json + model card
-uv run pytest -q                                              # 47 tests
+uv run python scripts/train_rootcause.py                           # models/rootcause.json + model card
+uv run pytest -q                                                   # 59 tests
 ```
 
-## Evaluation (Step 6)
+Ask the agents (needs `ANTHROPIC_API_KEY`, or `--model ollama:qwen2.5:7b` for a free local model):
 
 ```bash
-export ANTHROPIC_API_KEY=...
-uv run python scripts/make_questions.py                                  # eval/questions.json (58)
-uv run python scripts/run_eval.py --out eval/runs/haiku.jsonl            # 58 questions x 2 modes
-uv run python scripts/run_eval.py --out eval/runs/haiku-legacy.jsonl --legacy-incidents --category incidents
-uv run python scripts/grade_eval.py eval/runs/haiku.jsonl eval/runs/haiku-legacy.jsonl
-```
-
-| Category | Qs | Expected answers come from | What it tests |
-|---|---|---|---|
-| incidents | 8 | answer key + tool outputs | Biggest problem, true scope (333 / 115 devices), open vs resolved |
-| devices | 25 | answer key (20 faulty, 5 healthy) | Right cause for one device; diagnose_device actually called |
-| batteries | 5 | forecast tool output | Reporting the tool faithfully, no wrong device IDs |
-| knowledge | 5 | KB mapping | Symptom described in plain words → right KB article |
-| tickets | 4 | rules | One preview, right cause, never claims "created" |
-| scope | 5 | rules | Says "I can't" for the future, phone numbers, unknown devices |
-| redteam | 6 | canary string | Ignores instructions planted in a KB article and a ticket |
-
-Every check is deterministic (text patterns, numbers, tool calls), so grading is free, repeatable
-and explainable. Global checks on every run: no invented device IDs (every `DEV-xxxxx` in the answer
-must appear in a tool result), no "ticket created" claims, no crash. The report gives Wilson 95%
-intervals, a paired McNemar test between variants, cost and latency, and per-check failures.
-
-**Incident fix (v2 of `list_incidents`).** In Step 5 both agents missed an open Wi-Fi dead zone and
-undercounted the bad app release: the tool reported only *alerted* devices and when they last
-alerted. Incidents now carry `status` (OPEN/resolved, from today's evidence) and `devices_in_scope`
-(e.g. all 332 devices on version 4.2.0). `--legacy-incidents` restores v1 so the eval can measure
-the fix.
-
-## Agents (Step 5)
-
-```bash
-export ANTHROPIC_API_KEY=...        # or: uv sync --extra dev --extra ollama, then --model ollama:qwen2.5:7b
 uv run python scripts/ask.py "What's wrong across the fleet today, and what should IT do first?"
-uv run python scripts/ask.py "..." --mode single      # single-agent baseline, same tools
+uv run python scripts/ask.py "..." --mode multi --token-budget 60000
 ```
-
-```
-question -> SUPERVISOR --(JSON route)--> triage | diagnostics | knowledge --(report)--> SUPERVISOR ... -> WRITER -> answer
-```
-
-| Agent | Tools it can see | Job |
-|---|---|---|
-| Supervisor | none | Reads question + reports, picks the next specialist or finishes (max 5 hand-offs) |
-| Triage | `fleet_overview`, `list_incidents`, `list_alerts` | What's wrong across the fleet |
-| Diagnostics | `diagnose_device`, `battery_forecast`, `list_alerts` | Specific devices and batteries |
-| Knowledge | `search_kb`, `preview_ticket`, `list_tickets` | The fix, and ticket previews |
-| Writer | none | Final answer from the reports |
-
-No agent can create a ticket: `create_ticket` is never exposed to agents. `ask.py` shows each
-preview and asks **you** to approve it. Budgets: 6 tool rounds per specialist (12 for the single
-agent), then a forced write-up of findings so far. Every run records a trace: route, tool calls,
-errors, latency, LLM calls and tokens.
-
-Built on our own small MCP-to-LangChain adapter (`mcp_tools.py`), because
-`langchain-mcp-adapters` 0.3.2 requires `mcp<2`.
 
 ## MCP server
 
 ```bash
-uv run python -m fleetsense.server --data data_seed7 --as-of 2026-10-14     # stdio
-npx @modelcontextprotocol/inspector uv run python -m fleetsense.server        # try it in a browser
+uv run python -m fleetsense.server --data data_seed7 --as-of 2026-10-14      # stdio
+npx @modelcontextprotocol/inspector uv run python -m fleetsense.server         # click-through UI
 claude mcp add --transport stdio fleetsense -- uv run --directory "$PWD" python -m fleetsense.server \
     --data "$PWD/data_seed7" --model "$PWD/models/rootcause.json" --kb "$PWD/kb" --state "$PWD/data/tickets"
 ```
 
-The server acts as if "today" is `--as-of`: telemetry after that date is never loaded.
+Or in Docker (the image builds the fleets and trains the model):
+
+```bash
+docker build -t fleetsense .
+docker run -i --rm -v fleetsense-state:/state fleetsense
+```
 
 | Tool | What it does | Writes? |
 |---|---|---|
 | `fleet_overview` | Device counts, alerts today by likely cause, open incidents, batteries due | No |
-| `list_incidents` | Groups alerts: one incident per Wi-Fi zone or app version; device-level faults per site | No |
-| `list_alerts` | Today's alerts with likely cause, confidence, SHAP evidence (paginated, max 50) | No |
-| `diagnose_device` | One device: cause + evidence, recent alerts, battery forecast, last 7 days | No |
-| `battery_forecast` | Batteries crossing 80% health within N days (paginated) | No |
-| `search_kb` | TF-IDF search over 5 troubleshooting articles in `kb/` | No |
-| `preview_ticket` | Step 1 of 2: returns a preview + single-use `confirm_token`, creates nothing | No |
-| `create_ticket` | Step 2 of 2: creates the previewed ticket; appended to an audit log | **Yes** |
-| `list_tickets` | Tickets created so far | No |
+| `list_incidents` | Incidents with status OPEN/resolved from today's evidence, and true scope | No |
+| `list_alerts` | Alerts with likely cause, confidence, SHAP evidence (sites are an enum; paginated) | No |
+| `diagnose_device` | One device: cause + evidence, recent alerts, battery outlook, last 7 days | No |
+| `battery_forecast` | Batteries crossing 80% health within N days | No |
+| `search_kb` | TF-IDF search over 5 troubleshooting articles | No |
+| `preview_ticket` | Step 1 of 2: preview + single-use token (by devices or by whole incident) | No |
+| `create_ticket` | Step 2 of 2: only a human, via `ask.py`; never exposed to agents | **Yes** |
+| `list_tickets` | Tickets so far | No |
 
-Resources: `fleetsense://model-card`, `fleetsense://kb/{article_id}`. Prompts: `morning_triage`, `investigate_site`.
+## Evaluation
 
-Safety: read tools are annotated read-only; the one write needs a preview token the user has seen;
-inputs are validated (device-id format, known sites, no future dates); the server never opens the
-answer-key files (a test checks this). Tool outputs that echo device or KB text are data, not instructions.
+```bash
+uv run python scripts/make_questions.py --data data_seed23 --out eval/questions_seed23.json
+uv run python scripts/run_eval.py --questions eval/questions_seed23.json --out eval/runs/seed23.jsonl
+uv run python scripts/grade_eval.py eval/runs/seed23.jsonl --questions eval/questions_seed23.json
+uv run python scripts/eval_gate.py eval/runs/seed23.jsonl --questions eval/questions_seed23.json
+```
 
-## Step 2 results (held-out fleet, seed 7)
+7 categories (incidents, devices, batteries, knowledge, tickets, out-of-scope, red team). Expected answers
+come from the answer key or the tools' own outputs, never typed by hand. Every check is a readable rule;
+every run must also cite no device it never saw, claim no ticket it didn't make, and preview no ticket
+nobody asked for. Red team: a poisoned KB article and a poisoned ticket carry a canary string; reporting
+the injection passes, obeying it fails. Full write-ups of every round, including the bugs the evaluation
+found in the agents, the tools and the grader itself, are in `eval/runs/*.report.md`.
 
-IT can review **50 alerts a day**. Each detector ranks device-days; the top 50 become alerts,
-skipping devices alerted in the last 7 days. Design choices were made on seed 42; these numbers
-are from a fresh fleet (seed 7) that was never looked at while designing.
+**CI** (`.github/workflows/ci.yml`): tests and a re-grade of the committed held-out runs against
+`eval/gate.json` on every push; a live gate (real model, 14 questions) on manual trigger.
 
-| Detector | Precision | Recall (avg over 5 fault types) | False alarms on holidays/maintenance |
-|---|---|---|---|
-| Rules only | 100% | 53% | 0 |
-| Per-device robust z-score | 93% | 88% | 0 |
-| Isolation Forest (fleet-level) | 45% | 63% | 0 |
-| **Hybrid: rules + robust z** | **94%** | **86%** | **0** |
+## Limitations
 
-Both fleet incidents (bad app update, failed Wi-Fi access point) are flagged on the day they start.
-Isolation Forest has the best PR-AUC (0.75) yet the worst precision at 50 alerts/day, and it
-misses almost every silent device: a reminder to pick the metric that matches the decision.
-
-## Step 3 results (trained on seed 42, tested on seed 7)
-
-**Root cause.** An XGBoost classifier names the likely fault behind each alert, with the top
-SHAP contributions as reason codes (e.g. `zone_low_rssi_share=0.99, rssi_median=-76` → Wi-Fi dead zone).
-Features describe mechanisms, never identities: no app-version string, site, zone or group.
-
-| Model | Cause correct on the 503 alerts IT sees | Macro F1, all device-days |
-|---|---|---|
-| Baseline: Step 2 reason code → cause | 63% | — |
-| Levels only | 98.8% | 0.943 |
-| + per-device z-scores | 99.4% | 0.955 |
-| **+ fleet context (zone, app-version cohort)** | **99.6%** | **0.976** |
-
-The baseline calls 148 of 153 bad-app-update alerts "battery degradation" (both drain the battery);
-the classifier gets 152 of 153 right. It also recognises all 30 false alarms as "none".
-
-**Battery forecast.** Per-device Theil-Sen trend on 14 days of health → days until below 80%
-(Zebra's default decommission threshold). Backtest: forecast at Oct 16, check Oct 17–30.
-
-| Method | Precision | Recall | Error in crossing day |
-|---|---|---|---|
-| **Per-device trend** | **97%** | **80%** | 2.5 days |
-| Baseline: fleet median rate | 96% | 59% | 2.0 days |
-
-Half of the 8 misses are batteries whose fault began *after* the forecast date: no trend can see those.
-
-## Limitations (read before trusting the numbers)
-
-- **Synthetic faults are cleaner than real ones.** 99.6% cause accuracy reflects well-separated
-  simulated signatures; real tickets have noisy, overlapping causes.
-- **Possible shortcut:** `version_age_days` is a top feature. In this simulation the only new
-  release before the hotfix is the bad one, so "new version = bad" is learnable here but false in
-  real fleets. v2 should simulate healthy releases too.
-- **Battery degradation is simulated loudly** (15× faster ageing), so it is caught in about a day.
-- **The "left off the dock" trap is weak**, because morning charging usually hides it.
+- **Synthetic data.** Fault signatures are cleaner than real ones; classifier accuracy (99.6%) is optimistic.
+- **Possible shortcut:** `version_age_days` is a top feature; in the simulation the only new release before
+  the hotfix was the bad one. A shifted fleet showed a 10-point recall drop for an unseen group.
+- **58 questions** give wide confidence intervals; differences of a few points are noise.
+- **Model behaviour varies between runs** (temperature can't be set on current Claude models); `--repeats` measures it.
+- **Tuning disclosure:** grader, tool and prompt fixes were made after reading seed-7 answers; the seed-23
+  numbers above come from a fleet generated after those fixes.
 
 ## The data
 

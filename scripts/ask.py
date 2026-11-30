@@ -24,6 +24,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("question")
 ap.add_argument("--mode", choices=["multi", "single"], default="multi")
 ap.add_argument("--model", default="anthropic:claude-haiku-5-5")
+ap.add_argument("--token-budget", type=int, default=60_000, help="soft cap on tokens per question (0 = none)")
 ap.add_argument("--data", default="data_seed7")
 ap.add_argument("--as-of", default="2026-10-14")
 ap.add_argument("--state", default="data/tickets")
@@ -42,7 +43,7 @@ server = StdioServerParameters(
 
 
 async def main():
-    trace = Trace()
+    trace = Trace(token_budget=args.token_budget or None)
     llm = make_llm(args.model)
     async with Client(server) as client:
         tools = await load_tools(client, trace)

@@ -218,3 +218,36 @@ def test_claude_requests_never_carry_temperature(monkeypatch):
     payload = make_llm("anthropic:claude-haiku-5-5")._get_request_payload([HumanMessage("hi")])
     assert "temperature" not in payload
     assert "temperature" not in (payload.get("extra_body") or {})
+
+
+def _costly(msg):
+    """Attach token usage to a scripted reply, as a real model reply would carry it."""
+    msg.usage_metadata = {"input_tokens": 29_000, "output_tokens": 1_000, "total_tokens": 30_000}
+    return msg
+
+
+def test_token_budget_stops_a_runaway_specialist():
+    llm = ScriptedModel(bound=[], script=[_costly(call("fleet_overview", i=0)),     # 30k: tool round 1
+                                          _costly(call("fleet_overview", i=1)),     # 60k: budget hit
+                                          AIMessage("Partial findings within budget.")])   # wrap-up
+
+    async def use(tools, trace):
+        trace.token_budget = 60_000
+        out = await build_tool_loop(llm, tools, "triage", trace).ainvoke({"messages": [("user", "dig")]})
+        return out["messages"][-1].content
+    report, trace = with_tools(use)
+    assert trace.budget_hit and report == "Partial findings within budget."
+    assert len(trace.tool_calls) == 1          # 2nd reply crossed 60k: no 2nd tool round, wrap-up instead
+
+
+def test_token_budget_sends_supervisor_to_the_writer():
+    llm = ScriptedModel(bound=[], script=[
+        _costly(AIMessage('{"next": "triage", "task": "look"}')),
+        _costly(AIMessage("Triage report.")),                     # now at 60k
+        AIMessage("Final answer from what we have.")])
+
+    async def use(tools, trace):
+        trace.token_budget = 60_000
+        return await run_team(llm, tools, "How is the fleet?", trace)
+    answer, trace = with_tools(use)
+    assert trace.route == ["triage", "finish (token budget)"] and answer.startswith("Final answer")

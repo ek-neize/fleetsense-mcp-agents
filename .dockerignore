@@ -1,0 +1,9 @@
+.git
+.venv
+.github
+__pycache__
+.pytest_cache
+data*/
+eval/runs
+models/rootcause.json
+*.egg-info

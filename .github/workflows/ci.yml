@@ -1,0 +1,78 @@
+# CI for FleetSense.
+#   tests          every push / PR: the 59 unit + integration tests (no API key, no cost)
+#   gate-recorded  every push / PR: re-grade the committed seed-23 runs against eval/gate.json
+#                  (free; catches grader or question changes that silently move the results)
+#   gate-live      manual only: run the single agent on 14 questions with a real model, then gate
+#                  (costs roughly 150k tokens; needs the ANTHROPIC_API_KEY repository secret)
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      live_eval:
+        description: "Also run the live eval gate (calls the Claude API, costs tokens)"
+        type: boolean
+        default: false
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Install (exact versions from uv.lock)
+        run: uv sync --locked --extra dev
+      - name: Tests
+        run: uv run pytest -q
+
+  gate-recorded:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked --extra dev
+      - name: Re-grade committed held-out runs
+        run: uv run python scripts/eval_gate.py eval/runs/seed23.jsonl --questions eval/questions_seed23.json
+
+  gate-live:
+    if: github.event_name == 'workflow_dispatch' && inputs.live_eval
+    needs: [tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked --extra dev
+      - name: Build the fleets and the model (reproducible from seeds)
+        run: |
+          uv run python -m fleetsense.simulate --out data --seed 42
+          uv run python -m fleetsense.simulate --out data_seed7 --seed 7
+          uv run python scripts/run_step2.py --data data --tag dev
+          uv run python scripts/run_step2.py --data data_seed7 --tag test
+          uv run python scripts/train_rootcause.py
+      - name: Live eval (single agent, incidents + red team)
+        run: >
+          uv run python scripts/run_eval.py --questions eval/questions.json --modes single
+          --category incidents,redteam --out eval/runs/ci-live.jsonl
+      - name: Gate
+        run: uv run python scripts/eval_gate.py eval/runs/ci-live.jsonl --questions eval/questions.json --profile live
+      - name: Report
+        if: always()
+        run: uv run python scripts/grade_eval.py eval/runs/ci-live.jsonl --questions eval/questions.json --out eval/runs/ci-live.report.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-eval
+          path: eval/runs/ci-live*
