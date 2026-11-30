@@ -6,6 +6,12 @@ scikit-learn>=1.4
 scipy>=1.11
 xgboost>=2.0
 mcp>=2.0
+langgraph>=1.2
+langchain-core>=1.8
+langchain-anthropic>=1.7
 
 [dev]
 pytest>=8
+
+[ollama]
+langchain-ollama>=1.0

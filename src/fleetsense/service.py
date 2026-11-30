@@ -67,12 +67,15 @@ def _page(df: pd.DataFrame, limit: int, offset: int) -> dict:
 
 class FleetService:
     def __init__(self, data_dir: str | Path, model_path: str | Path, as_of: str,
-                 kb_dir: str | Path = "kb", state_dir: str | Path | None = None, k: int = 50):
+                 kb_dir: str | Path = "kb", state_dir: str | Path | None = None, k: int = 50,
+                 legacy_incidents: bool = False):
         self.data_dir = Path(data_dir)
+        self.legacy_incidents = legacy_incidents
         self.as_of = pd.Timestamp(as_of).normalize()
         self.state_dir = Path(state_dir) if state_dir else self.data_dir / "tickets"
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self._pending: dict[str, dict] = {}
+        self._incident_scope: dict[str, tuple[str, list[str]]] = {}
 
         tel, self.devices, events, _ = load_clean(self.data_dir)
         tel = tel[tel.ts < self.as_of + pd.Timedelta(days=1)]          # nothing after "today"
@@ -107,7 +110,8 @@ class FleetService:
             "devices_by_site": self.devices.site.value_counts().to_dict(),
             "alerts_today": len(a),
             "alerts_today_by_likely_cause": a.pred_cause.value_counts().to_dict(),
-            "open_incidents": len(self.list_incidents()["incidents"]),
+            "open_incidents": sum(i.get("status", "OPEN") == "OPEN"
+                                  for i in self.list_incidents()["incidents"]),
             "batteries_due_within_14_days": int((self.forecast.days_to_threshold.between(0.01, 14)).sum()),
             "batteries_below_80pct_now": int((self.forecast.status == "replace now").sum()),
         })
@@ -128,13 +132,82 @@ class FleetService:
         return _page(a.sort_values("anomaly_score", ascending=False)[cols], limit, offset)
 
     def list_incidents(self, days: int = 7) -> dict:
-        """Group recent alerts into incidents: one per Wi-Fi zone, per app version, or per cause+site.
+        """Group recent alerts into incidents, and say whether each is still OPEN today.
 
-        Alerts stay 'open' for the 7-day cooldown, so an incident is built from the last `days` days.
+        v1 (Step 4) only reported when an incident last alerted. Because of the 7-day alert
+        cooldown, a Wi-Fi zone broken all week looked 'old' after its first alerts, and both
+        Step 5 agents dropped it. v2 decides status from TODAY's evidence, and reports the
+        incident's true scope (e.g. every device on a bad version), not just alerted devices.
+        Set legacy_incidents=True to get v1 back (used by the Step 6 ablation).
         """
+        if self.legacy_incidents:
+            return self._list_incidents_v1(days)
         days = max(1, min(int(days), 14))
+        a = self._recent_alerts(14)          # look back far enough that OPEN incidents never drop out
+        if a.empty:
+            return {"as_of": _clean(self.as_of), "window_days": days, "incidents": []}
+        window_start = self.as_of - pd.Timedelta(days=days)
+        today = self.features[self.features.date == self.as_of].set_index("device_id")
+        diag = self.diagnoses[self.diagnoses.date == self.as_of].set_index("device_id").pred_cause
+        out = []
+        for inc, g in a.groupby("incident"):
+            cause = g.pred_cause.iat[0]
+            if cause == "wifi_dead_zone":
+                site, zone = g.site.iat[0], g.ap_zone.iat[0]
+                scope_ids = self.devices.device_id[(self.devices.site == site) & (self.devices.ap_zone == zone)]
+                zone_rssi = today.rssi_median.reindex(scope_ids).median()
+                is_open = bool(zone_rssi < -70)
+                still = int((today.rssi_median.reindex(scope_ids) < -70).sum())
+                evidence = f"zone median Wi-Fi today {zone_rssi:.0f} dBm (healthy is about -58; below -70 is a problem)"
+            elif cause == "rogue_app":
+                version = g.version.iat[0]
+                scope_ids = self.latest_version.index[self.latest_version == version]
+                still = int((diag.reindex(scope_ids) == "rogue_app").sum())
+                is_open = still > 0
+                evidence = (f"{len(scope_ids)} devices are on version {version} today; "
+                            f"{still} still diagnosed as affected by it today")
+            else:
+                scope_ids = pd.Index(g.device_id.unique())
+                if cause == "device_offline":
+                    hit = today.hours_since_report.reindex(scope_ids) >= 24
+                else:
+                    hit = diag.reindex(scope_ids) == cause
+                still = int(hit.sum())
+                is_open = still > 0
+                evidence = f"{still} of {len(scope_ids)} devices still show it today"
+            if not is_open and g.date.max() <= window_start:
+                continue                      # resolved AND quiet during the window: not shown
+            self._incident_scope[inc] = (cause, list(scope_ids))
+            out.append({
+                "incident": inc, "likely_cause": cause,
+                "status": "OPEN" if is_open else "resolved",
+                "scope": "fleet-wide (one fix for many devices)" if cause in ("wifi_dead_zone", "rogue_app")
+                         else "device-level (each device needs its own fix)",
+                "devices_in_scope": int(len(scope_ids)),
+                "devices_still_affected_today": still,
+                "devices_alerted_in_window": int(g.device_id.nunique()),
+                "evidence_today": evidence,
+                "first_alert": g.date.min(), "last_alert": g.date.max(),
+                "sites": sorted(g.site.unique().tolist()),
+                "sample_devices": sorted(g.device_id.unique())[:5],
+                "kb_article": CAUSE_TO_KB.get(cause),
+            })
+        out.sort(key=lambda x: (x["status"] != "OPEN", -x["devices_in_scope"]))
+        fleet_open = [i["incident"] for i in out if i["status"] == "OPEN" and i["scope"].startswith("fleet")]
+        return _clean({
+            "as_of": self.as_of, "window_days": days,
+            "how_to_read": "status OPEN = still affecting devices today; OPEN incidents are always listed, "
+                           "whatever the window. devices_in_scope is the incident's size; "
+                           "devices_alerted_in_window is only how many raised alerts (capped per day). "
+                           "To open a ticket for a whole incident, pass its name to preview_ticket(incident=...).",
+            "open_fleet_wide_incidents": fleet_open,
+            "incidents": out})
+
+    def _recent_alerts(self, days: int) -> pd.DataFrame:
         a = self.alerts[(self.alerts.date > self.as_of - pd.Timedelta(days=days)) &
                         (self.alerts.pred_cause != "none")].copy()
+        if a.empty:
+            return a
         a["version"] = a.device_id.map(self.latest_version)
 
         def key(r):
@@ -143,9 +216,15 @@ class FleetService:
             if r.pred_cause == "rogue_app":
                 return f"rogue_app | app version {r.version}"
             return f"{r.pred_cause} | {r.site}"
+        a["incident"] = a.apply(key, axis=1)
+        return a
+
+    def _list_incidents_v1(self, days: int) -> dict:
+        """The Step 4 behaviour, kept unchanged for the ablation."""
+        days = max(1, min(int(days), 14))
+        a = self._recent_alerts(days)
         if a.empty:
             return {"as_of": _clean(self.as_of), "incidents": []}
-        a["incident"] = a.apply(key, axis=1)
         out = []
         for inc, g in a.groupby("incident"):
             cause = g.pred_cause.iat[0]
@@ -215,9 +294,19 @@ class FleetService:
         return self.kb[article_id]
 
     # ------------------------------------------------------------------ write tools (two-step)
-    def preview_ticket(self, device_ids: list[str], cause: str, summary: str) -> dict:
-        if not device_ids or len(device_ids) > 200:
-            raise ValueError("device_ids must list 1 to 200 devices")
+    def preview_ticket(self, cause: str, summary: str, device_ids: list[str] | None = None,
+                       incident: str | None = None) -> dict:
+        """Step 1 of 2. Give EITHER device_ids OR an incident name from list_incidents; an incident
+        ticket covers every device in that incident's scope (the agent never sees all 332 IDs)."""
+        if incident:
+            if not self._incident_scope:
+                self.list_incidents()
+            if incident not in self._incident_scope:
+                raise ValueError(f"unknown incident {incident!r}; known: {sorted(self._incident_scope)}")
+            inc_cause, device_ids = self._incident_scope[incident]
+            cause = cause or inc_cause
+        if not device_ids or len(device_ids) > 1000:
+            raise ValueError("give device_ids (1 to 1000 devices) or an incident name from list_incidents")
         for d in device_ids:
             self._check_device(d)
         self._check_cause(cause)
@@ -226,10 +315,12 @@ class FleetService:
             raise ValueError("summary must not be empty")
         token = secrets.token_hex(4)
         ticket = {"devices": sorted(set(device_ids)), "cause": cause, "summary": summary,
-                  "kb_article": CAUSE_TO_KB.get(cause), "as_of": str(self.as_of.date())}
+                  "incident": incident, "kb_article": CAUSE_TO_KB.get(cause), "as_of": str(self.as_of.date())}
         self._pending[token] = ticket
-        self._audit("preview_ticket", {"token": token, **ticket})
-        return {"dry_run": True, "confirm_token": token, "would_create": ticket,
+        self._audit("preview_ticket", {"token": token, **{k: v for k, v in ticket.items() if k != "devices"},
+                                       "n_devices": len(ticket["devices"])})
+        shown = {**ticket, "devices": ticket["devices"][:10], "n_devices": len(ticket["devices"])}
+        return {"dry_run": True, "confirm_token": token, "would_create": shown,
                 "next_step": "Show this to the user. Only if they approve, call create_ticket with confirm_token."}
 
     def create_ticket(self, confirm_token: str) -> dict:

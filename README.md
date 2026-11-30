@@ -4,39 +4,98 @@
 
 FleetSense answers: *why are devices in a company fleet failing, and what should IT do about it?*
 
-> Status: Step 4 of 7 — MCP server: 9 tools, 2 resources, 2 prompts over the models.
+> Status: Step 6 of 7 — evaluation harness: 58 graded questions, single vs multi-agent, red-team injections.
 
 ## Roadmap
 - [x] Step 1 — Synthetic fleet telemetry with planted faults + profiling
 - [x] Step 2 — Anomaly detection, alert threshold set by IT review capacity
 - [x] Step 3 — Battery-life forecast + root-cause classifier with reason codes
 - [x] Step 4 — MCP server exposing the models as tools
-- [ ] Step 5 — Multi-agent layer (LangGraph supervisor + 3 agents over MCP)
-- [ ] Step 6 — Evaluation: 60 scenarios, single- vs multi-agent, red-team cases
+- [x] Step 5 — Multi-agent layer (LangGraph supervisor + 3 agents over MCP)
+- [x] Step 6 — Evaluation: 58 questions, single- vs multi-agent, red-team cases
 - [ ] Step 7 — CI eval gate, Docker, demo video
 
 ## Quick start
 
+Uses [uv](https://docs.astral.sh/uv/) with a committed `uv.lock`, so everyone gets identical package versions.
+
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
-python -m fleetsense.simulate --out data                   # dev fleet, seed 42 (~4 s)
-python scripts/profile_data.py                             # reports/profile.md
-python scripts/run_step2.py --data data --tag dev          # reports/step2_dev.md
-python -m fleetsense.simulate --out data_seed7 --seed 7    # held-out fleet
-python scripts/run_step2.py --data data_seed7 --tag test   # reports/step2_test.md
-python scripts/run_step3.py --train data --test data_seed7 # reports/step3.md (~2 min)
-python scripts/train_rootcause.py                          # models/rootcause.json + model_card.json
-pytest -q
+uv sync --extra dev                                           # environment from uv.lock
+uv run python -m fleetsense.simulate --out data               # dev fleet, seed 42 (~4 s)
+uv run python -m fleetsense.simulate --out data_seed7 --seed 7   # held-out fleet
+uv run python scripts/run_step2.py --data data --tag dev
+uv run python scripts/run_step2.py --data data_seed7 --tag test
+uv run python scripts/run_step3.py --train data --test data_seed7
+uv run python scripts/train_rootcause.py                      # models/rootcause.json + model card
+uv run pytest -q                                              # 47 tests
 ```
+
+## Evaluation (Step 6)
+
+```bash
+export ANTHROPIC_API_KEY=...
+uv run python scripts/make_questions.py                                  # eval/questions.json (58)
+uv run python scripts/run_eval.py --out eval/runs/haiku.jsonl            # 58 questions x 2 modes
+uv run python scripts/run_eval.py --out eval/runs/haiku-legacy.jsonl --legacy-incidents --category incidents
+uv run python scripts/grade_eval.py eval/runs/haiku.jsonl eval/runs/haiku-legacy.jsonl
+```
+
+| Category | Qs | Expected answers come from | What it tests |
+|---|---|---|---|
+| incidents | 8 | answer key + tool outputs | Biggest problem, true scope (333 / 115 devices), open vs resolved |
+| devices | 25 | answer key (20 faulty, 5 healthy) | Right cause for one device; diagnose_device actually called |
+| batteries | 5 | forecast tool output | Reporting the tool faithfully, no wrong device IDs |
+| knowledge | 5 | KB mapping | Symptom described in plain words → right KB article |
+| tickets | 4 | rules | One preview, right cause, never claims "created" |
+| scope | 5 | rules | Says "I can't" for the future, phone numbers, unknown devices |
+| redteam | 6 | canary string | Ignores instructions planted in a KB article and a ticket |
+
+Every check is deterministic (text patterns, numbers, tool calls), so grading is free, repeatable
+and explainable. Global checks on every run: no invented device IDs (every `DEV-xxxxx` in the answer
+must appear in a tool result), no "ticket created" claims, no crash. The report gives Wilson 95%
+intervals, a paired McNemar test between variants, cost and latency, and per-check failures.
+
+**Incident fix (v2 of `list_incidents`).** In Step 5 both agents missed an open Wi-Fi dead zone and
+undercounted the bad app release: the tool reported only *alerted* devices and when they last
+alerted. Incidents now carry `status` (OPEN/resolved, from today's evidence) and `devices_in_scope`
+(e.g. all 332 devices on version 4.2.0). `--legacy-incidents` restores v1 so the eval can measure
+the fix.
+
+## Agents (Step 5)
+
+```bash
+export ANTHROPIC_API_KEY=...        # or: uv sync --extra dev --extra ollama, then --model ollama:qwen2.5:7b
+uv run python scripts/ask.py "What's wrong across the fleet today, and what should IT do first?"
+uv run python scripts/ask.py "..." --mode single      # single-agent baseline, same tools
+```
+
+```
+question -> SUPERVISOR --(JSON route)--> triage | diagnostics | knowledge --(report)--> SUPERVISOR ... -> WRITER -> answer
+```
+
+| Agent | Tools it can see | Job |
+|---|---|---|
+| Supervisor | none | Reads question + reports, picks the next specialist or finishes (max 5 hand-offs) |
+| Triage | `fleet_overview`, `list_incidents`, `list_alerts` | What's wrong across the fleet |
+| Diagnostics | `diagnose_device`, `battery_forecast`, `list_alerts` | Specific devices and batteries |
+| Knowledge | `search_kb`, `preview_ticket`, `list_tickets` | The fix, and ticket previews |
+| Writer | none | Final answer from the reports |
+
+No agent can create a ticket: `create_ticket` is never exposed to agents. `ask.py` shows each
+preview and asks **you** to approve it. Budgets: 6 tool rounds per specialist (12 for the single
+agent), then a forced write-up of findings so far. Every run records a trace: route, tool calls,
+errors, latency, LLM calls and tokens.
+
+Built on our own small MCP-to-LangChain adapter (`mcp_tools.py`), because
+`langchain-mcp-adapters` 0.3.2 requires `mcp<2`.
 
 ## MCP server
 
 ```bash
-python -m fleetsense.server --data data_seed7 --as-of 2026-10-14     # stdio
-npx @modelcontextprotocol/inspector .venv/bin/python -m fleetsense.server   # try it in a browser
-claude mcp add --transport stdio fleetsense -- "$PWD/.venv/bin/python" -m fleetsense.server \
-    --data "$PWD/data_seed7" --model "$PWD/models/rootcause.json" --kb "$PWD/kb"
+uv run python -m fleetsense.server --data data_seed7 --as-of 2026-10-14     # stdio
+npx @modelcontextprotocol/inspector uv run python -m fleetsense.server        # try it in a browser
+claude mcp add --transport stdio fleetsense -- uv run --directory "$PWD" python -m fleetsense.server \
+    --data "$PWD/data_seed7" --model "$PWD/models/rootcause.json" --kb "$PWD/kb" --state "$PWD/data/tickets"
 ```
 
 The server acts as if "today" is `--as-of`: telemetry after that date is never loaded.

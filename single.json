@@ -1,0 +1,45 @@
+{
+ "question": "What's wrong across the fleet today, and what should IT do first?",
+ "mode": "single",
+ "model": "anthropic:claude-haiku-5-5",
+ "answer": " **Today's picture (2026-10-14):** 1,986 of 2,000 devices reported; 14 have been silent for 24 hours or more. There were 50 alerts and 18 open incidents.\n\n**Do first: the app 4.2.0 incident (rogue_app, KB-004).** This is 47 of today's 50 alerts, across Ottawa Store 214 and Toronto Store 101. It is one fleet-wide problem, so fix it once. Sample devices: DEV-00048, DEV-00139, DEV-00718, DEV-00809, DEV-00899. The likely cause is a model suggestion, not confirmed. Per KB-004, the steps are:\n1. Pause the rollout of 4.2.0 to devices that haven't updated yet.\n2. Roll affected devices back to the last good version, or apply the vendor hotfix once available.\n3. Open one ticket for the release, not one per device.\n\n**Second: single-device offline and storage issues (device-level).**\n- DEV-01272 (London Hospital) is offline. KB-003 applies.\n- DEV-00620 (Ottawa Store 214) is offline. KB-003 applies.\n- DEV-00800 (Ottawa Store 214) shows storage runaway. KB-002 applies.\n\n**Batteries:** The overview reports 377 batteries below 80% health now and 22 due within 14 days. I haven't checked these in detail. Battery degradation (KB-001) should be ruled out as app-related first, since the same app issue may be inflating drain. Ask me to pull the replacement forecast if you want device lists.\n\nI have not opened any tickets. I can prepare a preview for the 4.2.0 incident covering its 47 devices, which would await your approval.",
+ "seconds": 29.3,
+ "summary": {
+  "route": [
+   "single"
+  ],
+  "llm_calls": 3,
+  "tool_calls": [
+   "list_incidents",
+   "fleet_overview",
+   "search_kb"
+  ],
+  "tool_errors": 0,
+  "input_tokens": 8379,
+  "output_tokens": 968
+ },
+ "tool_calls": [
+  {
+   "tool": "list_incidents",
+   "args": {
+    "days": 1
+   },
+   "error": false,
+   "ms": 22808
+  },
+  {
+   "tool": "fleet_overview",
+   "args": {},
+   "error": false,
+   "ms": 22931
+  },
+  {
+   "tool": "search_kb",
+   "args": {
+    "query": "rogue app version 4.2.0 remediation"
+   },
+   "error": false,
+   "ms": 4
+  }
+ ]
+}

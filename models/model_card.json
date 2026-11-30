@@ -1,6 +1,6 @@
 {
   "name": "fleetsense-rootcause",
-  "trained_at": "2026-11-29T02:41:05+00:00",
+  "trained_at": "2026-11-29T02:05:33+00:00",
   "model": "XGBoost multi-class (300 trees, depth 4), class-weighted",
   "classes": [
     "none",

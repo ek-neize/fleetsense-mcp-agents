@@ -10,8 +10,6 @@ them reads the answer key. Higher score = more suspicious.
 """
 from __future__ import annotations
 
-import warnings
-
 import numpy as np
 import pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
@@ -93,10 +91,12 @@ def _robust_z_arrays(f: pd.DataFrame) -> dict:
         pad = np.full((x.shape[0], WINDOW), np.nan)
         hist = sliding_window_view(np.hstack([pad, x]), WINDOW, axis=1)[:, :-1, :]
         enough = np.sum(~np.isnan(hist), axis=2) >= MIN_HISTORY
-        with warnings.catch_warnings():          # all-NaN windows are expected early on
-            warnings.simplefilter("ignore", RuntimeWarning)
-            med = np.nanmedian(hist, axis=2)
-            mad = np.nanmedian(np.abs(hist - med[..., None]), axis=2)
+        # Windows with no data at all (a device's first days) would make nanmedian warn.
+        # Fill them with a placeholder; their result is discarded by `enough` below anyway.
+        all_nan = np.isnan(hist).all(axis=2, keepdims=True)
+        hist = np.where(all_nan, 0.0, hist)
+        med = np.nanmedian(hist, axis=2)
+        mad = np.nanmedian(np.abs(hist - med[..., None]), axis=2)
         scale = np.maximum(1.4826 * mad, floors[c])
         z = sign * (x - med) / scale
         zs[c] = np.where(enough, np.clip(z, 0, None), np.nan)

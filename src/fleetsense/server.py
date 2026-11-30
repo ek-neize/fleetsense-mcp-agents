@@ -11,17 +11,22 @@ from __future__ import annotations
 import argparse
 import json
 from functools import cache
-from typing import Any
+from typing import Any, Literal
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
+from fleetsense.config import SITES
 from fleetsense.service import FleetService
 
+# Exact site names, as an enum in the tool schema: the model sees the valid choices instead of
+# guessing (Step 6 runs passed site='DEV-00978' and site='Brampton DC AP zone 3').
+Site = Literal[tuple(SITES)]
+
 SETTINGS = {"data": "data_seed7", "model": "models/rootcause.json", "as_of": "2026-10-14",
-            "kb": "kb", "state": None}
+            "kb": "kb", "state": None, "legacy_incidents": False}
 
 READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
@@ -51,7 +56,8 @@ def call(method: str, *args):
 def svc() -> FleetService:
     """Load data and model on first use (about 15 s), then reuse."""
     return FleetService(SETTINGS["data"], SETTINGS["model"], SETTINGS["as_of"],
-                        kb_dir=SETTINGS["kb"], state_dir=SETTINGS["state"])
+                        kb_dir=SETTINGS["kb"], state_dir=SETTINGS["state"],
+                        legacy_incidents=SETTINGS["legacy_incidents"])
 
 
 # --------------------------------------------------------------------------- tools (read)
@@ -65,14 +71,16 @@ def fleet_overview() -> dict[str, Any]:
 
 @mcp.tool(annotations=READ)
 def list_incidents(days: int = 7) -> dict[str, Any]:
-    """Recent alerts grouped into incidents. A Wi-Fi dead zone or a bad app release is ONE
-    incident covering many devices (fix it once); battery, storage and offline problems are
-    device-level. Use this before looking at individual devices. days: 1-14, default 7."""
+    """Recent alerts grouped into incidents, each with status OPEN (still affecting devices
+    today) or resolved. A Wi-Fi dead zone or a bad app release is ONE incident covering many
+    devices (fix it once); battery, storage and offline problems are device-level.
+    For an incident's size use devices_in_scope, not devices_alerted_in_window (alerts are
+    capped per day). Use this before looking at individual devices. days: 1-14, default 7."""
     return call("list_incidents", days)
 
 
 @mcp.tool(annotations=READ)
-def list_alerts(date: str | None = None, cause: str | None = None, site: str | None = None,
+def list_alerts(date: str | None = None, cause: str | None = None, site: Site | None = None,
                 limit: int = 20, offset: int = 0) -> dict[str, Any]:
     """Anomaly alerts for one day (default: today), most severe first, each with the model's
     likely cause, confidence and evidence. Filter by cause (battery_degradation,
@@ -89,7 +97,7 @@ def diagnose_device(device_id: str) -> dict[str, Any]:
 
 
 @mcp.tool(annotations=READ)
-def battery_forecast(site: str | None = None, horizon_days: int = 14,
+def battery_forecast(site: Site | None = None, horizon_days: int = 14,
                      limit: int = 20, offset: int = 0) -> dict[str, Any]:
     """Batteries expected to fall below 80% health (replacement threshold) within horizon_days,
     soonest first. 'replace now' means already below 80%. Optional exact site filter. Paginated."""
@@ -105,11 +113,16 @@ def search_kb(query: str, k: int = 2) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- tools (write)
 @mcp.tool(annotations=WRITE)
-def preview_ticket(device_ids: list[str], cause: str, summary: str) -> dict[str, Any]:
-    """STEP 1 of 2 for opening a support ticket. Creates nothing: returns a preview and a
-    confirm_token. Show the preview to the user and ask for approval. For a fleet-wide
-    incident, open ONE ticket listing all its devices, not one per device."""
-    return call("preview_ticket", device_ids, cause, summary)
+def preview_ticket(cause: Literal["battery_degradation", "storage_runaway", "device_offline",
+                                  "rogue_app", "wifi_dead_zone", "none"],
+                   summary: str, device_ids: list[str] | None = None,
+                   incident: str | None = None) -> dict[str, Any]:
+    """STEP 1 of 2 for opening a support ticket, ONLY when the user asks for a ticket.
+    Creates nothing: returns a preview and a confirm_token; show it and ask for approval.
+    Give EITHER device_ids OR incident (an incident name exactly as listed by list_incidents,
+    e.g. 'rogue_app | app version 4.2.0'): an incident ticket covers every device in its scope.
+    cause is one cause code only; put explanations in summary."""
+    return call("preview_ticket", cause, summary, device_ids, incident)
 
 
 @mcp.tool(annotations=WRITE)
@@ -163,8 +176,11 @@ def main():
     ap.add_argument("--as-of", default=SETTINGS["as_of"])
     ap.add_argument("--kb", default=SETTINGS["kb"])
     ap.add_argument("--state", default=None, help="where tickets and the audit log are written")
+    ap.add_argument("--legacy-incidents", action="store_true",
+                    help="Step 4 incident behaviour (no status/scope), for the Step 6 ablation")
     a = ap.parse_args()
-    SETTINGS.update(data=a.data, model=a.model, as_of=a.as_of, kb=a.kb, state=a.state)
+    SETTINGS.update(data=a.data, model=a.model, as_of=a.as_of, kb=a.kb, state=a.state,
+                    legacy_incidents=a.legacy_incidents)
     mcp.run(transport="stdio")
 
 

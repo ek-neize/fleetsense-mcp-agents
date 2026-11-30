@@ -1,11 +1,13 @@
 README.md
 pyproject.toml
 src/fleetsense/__init__.py
+src/fleetsense/agents.py
 src/fleetsense/config.py
 src/fleetsense/detect.py
 src/fleetsense/evaluate.py
 src/fleetsense/features.py
 src/fleetsense/forecast.py
+src/fleetsense/mcp_tools.py
 src/fleetsense/rootcause.py
 src/fleetsense/server.py
 src/fleetsense/service.py
@@ -16,7 +18,12 @@ src/fleetsense.egg-info/dependency_links.txt
 src/fleetsense.egg-info/entry_points.txt
 src/fleetsense.egg-info/requires.txt
 src/fleetsense.egg-info/top_level.txt
+src/fleetsense/evalkit/__init__.py
+src/fleetsense/evalkit/graders.py
+src/fleetsense/evalkit/questions.py
+tests/test_agents.py
 tests/test_detect.py
+tests/test_eval.py
 tests/test_server.py
 tests/test_simulate.py
 tests/test_step3.py

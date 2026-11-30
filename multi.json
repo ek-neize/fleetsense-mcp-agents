@@ -1,0 +1,46 @@
+{
+ "question": "What's wrong across the fleet today, and what should IT do first?",
+ "mode": "multi",
+ "model": "anthropic:claude-haiku-5-5",
+ "answer": " **Answer:** The biggest fleet problem is app version 4.2.0. It affects 47 devices, and the likely cause is a bad release. Fix this first.\n\n**Today (2026-10-14):** 2,000 devices, 1,986 reporting, 14 silent 24h+. 50 alerts, 18 open incidents.\n\n**1. Rogue app 4.2.0: 47 devices, high severity**\n- Sites: Toronto Store 101, Ottawa Store 214. Samples: DEV-00048, DEV-00139, DEV-00718.\n- Likely cause (model suggestion): crash ratio 1.51, device temperatures of about 31\u201335\u00b0C while active, and fast battery drain. Some devices are only 2 days into this version, which suggests a recent release (inference).\n- Fix: KB-004, one fix for all 47.\n\n**2. Device offline: 2 devices, anomaly score 100 (highest today)**\n- DEV-01272 (London Hospital), silent 27h. DEV-00620 (Ottawa Store 214), silent 28h.\n- Fix: KB-003, per device.\n\n**3. Storage runaway: DEV-00800 (Ottawa Store 214), score 29**\n- Growth of 4.2 units/day (z=40). Fix: KB-002.\n\n**Recommended order:**\n1. Roll back or patch 4.2.0 under KB-004.\n2. Handle DEV-01272 and DEV-00620 (KB-003), then DEV-00800 (KB-002).\n3. Check the other 12 silent devices. The reports don't explain them, and only 2 appear in today's alerts.\n\n**Not in today's alerts, but needs planning:** 377 batteries are below 80%, and 22 are due within 14 days.",
+ "seconds": 50.3,
+ "summary": {
+  "route": [
+   "triage",
+   "finish"
+  ],
+  "llm_calls": 5,
+  "tool_calls": [
+   "list_incidents",
+   "list_alerts",
+   "fleet_overview"
+  ],
+  "tool_errors": 0,
+  "input_tokens": 8260,
+  "output_tokens": 2966
+ },
+ "tool_calls": [
+  {
+   "tool": "list_incidents",
+   "args": {
+    "days": 1
+   },
+   "error": false,
+   "ms": 36513
+  },
+  {
+   "tool": "list_alerts",
+   "args": {
+    "limit": 50
+   },
+   "error": false,
+   "ms": 36643
+  },
+  {
+   "tool": "fleet_overview",
+   "args": {},
+   "error": false,
+   "ms": 36656
+  }
+ ]
+}

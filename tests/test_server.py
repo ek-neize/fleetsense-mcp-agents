@@ -1,4 +1,4 @@
-"""Tests for FleetService and the MCP layer. Builds one small world once (~40 s)."""
+"""Tests for FleetService and the MCP layer (world fixtures live in conftest.py)."""
 import asyncio
 import json
 
@@ -7,44 +7,9 @@ import pytest
 from mcp import Client
 
 import fleetsense.server as server
-from fleetsense.evaluate import load_truth
-from fleetsense.features import build_daily_features, load_clean
-from fleetsense.rootcause import attach_labels, build_table, train
-from fleetsense.service import ANSWER_KEY_FILES, MAX_LIMIT, FleetService
-from fleetsense.simulate import generate
+from fleetsense.service import ANSWER_KEY_FILES, MAX_LIMIT
 
-AS_OF = "2026-10-14"
-
-
-@pytest.fixture(scope="module")
-def world(tmp_path_factory):
-    root = tmp_path_factory.mktemp("world")
-    data = root / "data"
-    generate(data, seed=42)
-    tel, dev, ev, _ = load_clean(data)
-    f = build_daily_features(tel, dev, ev)
-    model = train(attach_labels(build_table(f), load_truth(data)[0]))
-    model.save_model(root / "model.json")
-    return root
-
-
-@pytest.fixture(scope="module")
-def svc(world, tmp_path_factory):
-    opened = []
-    real = pd.read_parquet
-
-    def spy(path, *a, **k):                       # record every file the service opens
-        opened.append(str(path))
-        return real(path, *a, **k)
-
-    pd.read_parquet = spy
-    try:
-        s = FleetService(world / "data", world / "model.json", AS_OF, kb_dir="kb",
-                         state_dir=tmp_path_factory.mktemp("state"))
-    finally:
-        pd.read_parquet = real
-    s.opened_files = opened
-    return s
+from conftest import AS_OF
 
 
 def test_never_reads_answer_key(svc):
@@ -66,7 +31,7 @@ def test_pagination_is_capped(svc):
 
 def test_incidents_group_fleet_problems(svc):
     inc = {i["likely_cause"]: i for i in svc.list_incidents()["incidents"]}
-    assert inc["rogue_app"]["devices"] > 50 and "app version" in inc["rogue_app"]["incident"]
+    assert inc["rogue_app"]["devices_in_scope"] > 50 and "app version" in inc["rogue_app"]["incident"]
     assert inc["wifi_dead_zone"]["incident"].endswith("AP zone 3")
     json.dumps(svc.list_incidents())                 # everything is JSON-serialisable
 
@@ -82,14 +47,15 @@ def test_validation(svc):
 def test_ticket_needs_preview_and_token_is_single_use(svc):
     with pytest.raises(ValueError):
         svc.create_ticket("not-a-token")
-    p = svc.preview_ticket(["DEV-00019"], "rogue_app", "Roll back app 4.2.0")
+    p = svc.preview_ticket("rogue_app", "Roll back app 4.2.0", device_ids=["DEV-00019"])
     assert p["dry_run"] and svc.list_tickets()["tickets"] == []      # preview creates nothing
     t = svc.create_ticket(p["confirm_token"])
     assert t["ticket_id"] == "TCK-0001" and len(svc.list_tickets()["tickets"]) == 1
     with pytest.raises(ValueError):
         svc.create_ticket(p["confirm_token"])                           # token used up
     log = (svc.state_dir / "audit.log").read_text().splitlines()
-    assert [json.loads(x)["action"] for x in log] == ["preview_ticket", "create_ticket"]
+    mine = [json.loads(x) for x in log if p["confirm_token"] in x or "TCK-0001" in x]
+    assert [e["action"] for e in mine] == ["preview_ticket", "create_ticket"]   # other tests share the log
 
 
 def test_kb_search_finds_the_right_article(svc):
