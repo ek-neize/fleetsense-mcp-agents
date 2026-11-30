@@ -62,6 +62,10 @@ jobs:
           uv run python scripts/run_step2.py --data data --tag dev
           uv run python scripts/run_step2.py --data data_seed7 --tag test
           uv run python scripts/train_rootcause.py
+      - name: Committed questions must match the current question builder
+        run: |
+          uv run python scripts/make_questions.py --data data_seed7 --out eval/questions.json
+          git diff --exit-code eval/questions.json || (echo "eval/questions.json is stale: regenerate and commit it" && exit 1)
       - name: Live eval (single agent, incidents + red team)
         run: >
           uv run python scripts/run_eval.py --questions eval/questions.json --modes single

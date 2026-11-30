@@ -63,9 +63,9 @@ def svc() -> FleetService:
 # --------------------------------------------------------------------------- tools (read)
 @mcp.tool(annotations=READ)
 def fleet_overview() -> dict[str, Any]:
-    """Snapshot of the whole fleet for 'today' (the as-of date): device counts by site,
-    alerts today by likely cause, open incidents, and batteries due for replacement.
-    Call this first to orient yourself."""
+    """Snapshot of the whole fleet for 'today' (the as-of date): device counts by site, devices
+    reporting today, devices silent for 24 h or more, alerts today by likely cause, open incidents,
+    and batteries due for replacement. Call this first; use it for fleet-wide counts."""
     return call("fleet_overview")
 
 
@@ -82,10 +82,11 @@ def list_incidents(days: int = 7) -> dict[str, Any]:
 @mcp.tool(annotations=READ)
 def list_alerts(date: str | None = None, cause: str | None = None, site: Site | None = None,
                 limit: int = 20, offset: int = 0) -> dict[str, Any]:
-    """Anomaly alerts for one day (default: today), most severe first, each with the model's
-    likely cause, confidence and evidence. Filter by cause (battery_degradation,
-    storage_runaway, device_offline, rogue_app, wifi_dead_zone, none) or exact site name.
-    Paginated: max 50 per call; use next_offset to continue."""
+    """Anomaly alerts raised on one day (default: today), most severe first, each with the model's
+    likely cause, confidence and evidence. Filter by cause or site. Paginated (max 50 per call).
+    NOT a count of affected devices: alerts are capped at 50 a day and a device is not re-alerted
+    for 7 days, so most long-running problems do not appear in today's alerts. For counts use
+    fleet_overview (e.g. silent_24h_or_more) or list_incidents (devices_in_scope)."""
     return call("list_alerts", date, cause, site, limit, offset)
 
 
