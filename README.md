@@ -1,4 +1,7 @@
+
 # FleetSense
+
+▶ **[3-minute demo video](https://youtu.be/ckWYbGSitOE)**: the MCP server, agents, a human-approved ticket, and the evaluation that chose the design.
 
 **Multi-agent device diagnostics over MCP, built around its evaluation.**
 
