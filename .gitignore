@@ -8,3 +8,4 @@ data_seed*/
 data_shifted/
 models/rootcause.json
 data/tickets/
+.env

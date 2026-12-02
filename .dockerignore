@@ -7,3 +7,4 @@ data*/
 eval/runs
 models/rootcause.json
 *.egg-info
+.env
